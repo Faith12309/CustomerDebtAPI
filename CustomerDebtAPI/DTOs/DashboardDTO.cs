@@ -1,6 +1,7 @@
 ﻿public class DashboardDTO
 {
     public int TotalCustomers { get; set; }
+    public int CustomersWithDebt { get; set; }
     public int TotalDebts { get; set; }
     public int PaidDebts { get; set; }
     public int UnpaidDebts { get; set; }

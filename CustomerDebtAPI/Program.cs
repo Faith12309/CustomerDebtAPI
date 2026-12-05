@@ -1,4 +1,5 @@
 using CustomerDebtAPI.Data;
+using CustomerDebtAPI.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
@@ -11,6 +12,7 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 builder.Services.AddControllers();
 
+// ====================== JWT Authentication ======================
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -20,79 +22,103 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateAudience = true,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
-
             ValidIssuer = builder.Configuration["Jwt:Issuer"],
             ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]))
+                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"])),
+
+            // Security improvements
+            ClockSkew = TimeSpan.Zero,               // No tolerance for expired tokens
+            RequireExpirationTime = true,
+            
         };
     });
 
 builder.Services.AddAuthorization();
 
+// ====================== CORS ======================
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowReact", policy =>
     {
         policy.WithOrigins(
-     "http://localhost:5173",
-     "https://customer-debt-frontend.vercel.app"
- )
- .AllowAnyHeader()
- .AllowAnyMethod();
+                "http://localhost:5173",
+                "https://customer-debt-frontend.vercel.app"
+            )
+            .AllowAnyHeader()
+            .AllowAnyMethod();
     });
 });
 
-// Register DbContext
+// ====================== Database ======================
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(
         builder.Configuration.GetConnectionString("DefaultConnection")
     ));
 
-// Swagger
+// ====================== Email ======================
+builder.Services.AddScoped<IEmailService, EmailService>();
+
+// ====================== Swagger ======================
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new() { Title = "CustomerDebtAPI", Version = "v1" });
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "CustomerDebtAPI", Version = "v1" });
 
-    c.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Name = "Authorization",
-        Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
+        Type = SecuritySchemeType.Http,
         Scheme = "bearer",
         BearerFormat = "JWT",
-        In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+        In = ParameterLocation.Header,
         Description = "Enter JWT Token"
     });
 
-    c.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    c.AddSecurityRequirement(new OpenApiSecurityRequirement
     {
         {
-            new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+            new OpenApiSecurityScheme
             {
-                Reference = new Microsoft.OpenApi.Models.OpenApiReference
+                Reference = new OpenApiReference
                 {
-                    Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme,
+                    Type = ReferenceType.SecurityScheme,
                     Id = "Bearer"
                 }
             },
-            new string[] {}
+            Array.Empty<string>()
         }
     });
 });
 
 var app = builder.Build();
 
-// Configure pipeline
+app.UseCors("AllowReact");
 
+// ====================== Pipeline ======================
+
+// Swagger only in Development
+if (app.Environment.IsDevelopment())
+{
     app.UseSwagger();
     app.UseSwaggerUI();
-
+}
 
 app.UseHttpsRedirection();
 
+// Security Headers
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
+    context.Response.Headers.Append("X-Frame-Options", "DENY");
+    context.Response.Headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
+    context.Response.Headers.Append("X-XSS-Protection", "1; mode=block");
+    await next();
+});
+
 app.UseStaticFiles();
 
+// Uploads folder
 var uploadsPath = Path.Combine(Directory.GetCurrentDirectory(), "Uploads");
 Directory.CreateDirectory(uploadsPath);
 
@@ -103,7 +129,31 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseCors("AllowReact");
+
 app.UseAuthentication();
+
+// A user who still has a temporary password can only change the password.
+// Everything else is blocked until they do.
+app.Use(async (context, next) =>
+{
+    var mustChange = context.User.Identity?.IsAuthenticated == true &&
+                     context.User.HasClaim("must_change_password", "true");
+
+    if (mustChange &&
+        !context.Request.Path.StartsWithSegments("/api/Auth/change-password", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            code = "PASSWORD_CHANGE_REQUIRED",
+            message = "Please set a new password first."
+        });
+        return;
+    }
+
+    await next();
+});
+
 app.UseAuthorization();
 
 app.MapControllers();

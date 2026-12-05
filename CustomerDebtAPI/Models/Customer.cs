@@ -17,5 +17,14 @@
 
         public string? IdImage { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+        // Archived customers are hidden from the lists but all their
+        // past debts and sales stay in the records.
+        public bool IsArchived { get; set; } = false;
+
+        // Who checked the ID (the person at the counter) and when
+        public string? IdVerifiedBy { get; set; }
+
+        public DateTime? IdVerifiedAt { get; set; }
     }
 }

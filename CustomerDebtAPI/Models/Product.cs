@@ -13,6 +13,10 @@ public class Product
     public int Stock { get; set; }
 
     public string Unit { get; set; } = "";
+
+    // Optional size or variant, for example "24g", "300g" or "1L"
+    public string Size { get; set; } = "";
+
     public bool IsActive { get; set; } = true;
 
     public ICollection<DebtItem> DebtItems { get; set; } = new List<DebtItem>();

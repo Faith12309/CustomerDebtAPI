@@ -19,26 +19,33 @@ namespace CustomerDebtAPI.Controllers
             _context = context;
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpPost]
         public async Task<IActionResult> CreateSale(SaleDTO dto)
         {
             if (dto.Items == null || !dto.Items.Any())
                 return BadRequest("No products selected.");
+
             if (dto.IsCredit && dto.CustomerId == null)
-            {
                 return BadRequest("Customer is required for credit sales.");
-            }
+
+            if (dto.Items.Any(i => i.Quantity <= 0))
+                return BadRequest("Quantity must be greater than zero.");
+
+            if (dto.CustomerId != null &&
+                !await _context.Customers.AnyAsync(c => c.Id == dto.CustomerId && !c.IsArchived))
+                return BadRequest("Customer not found.");
+
             decimal total = 0;
 
+            // Nothing is saved until every product is checked,
+            // so a failed sale never leaves an empty sale behind.
             var sale = new Sale
             {
                 CustomerId = dto.CustomerId,
                 IsCredit = dto.IsCredit,
                 DateSold = DateTime.Now
             };
-
-            _context.Sales.Add(sale);
-            await _context.SaveChangesAsync();
 
             foreach (var item in dto.Items)
             {
@@ -56,9 +63,8 @@ namespace CustomerDebtAPI.Controllers
 
                 total += subtotal;
 
-                _context.SaleItems.Add(new SaleItem
+                sale.SaleItems.Add(new SaleItem
                 {
-                    SaleId = sale.Id,
                     ProductId = product.Id,
                     Quantity = item.Quantity,
                     UnitPrice = product.Price,
@@ -68,12 +74,18 @@ namespace CustomerDebtAPI.Controllers
 
             sale.TotalAmount = total;
 
-            await _context.SaveChangesAsync();
+            _context.Sales.Add(sale);
 
             if (dto.IsCredit)
             {
+                // Add to the customer's open debt. A debt that is already
+                // fully paid is never re-opened; a new debt is created instead.
                 var debt = await _context.Debts
-    .FirstOrDefaultAsync(d => d.CustomerId == dto.CustomerId);
+                    .Where(d => d.CustomerId == dto.CustomerId &&
+                                d.RemainingBalance > 0 &&
+                                d.Status != "Paid")
+                    .OrderByDescending(d => d.Id)
+                    .FirstOrDefaultAsync();
 
                 if (debt == null)
                 {
@@ -93,16 +105,21 @@ namespace CustomerDebtAPI.Controllers
                 {
                     debt.Amount += total;
                     debt.RemainingBalance += total;
-                    debt.Status = "Unpaid";
+
+                    // Keep "Partial Paid" if the customer already paid something
+                    debt.Status = debt.RemainingBalance >= debt.Amount
+                        ? "Unpaid"
+                        : "Partial Paid";
 
                     if (dto.DueDate.HasValue)
                     {
                         debt.DueDate = dto.DueDate.Value;
                     }
                 }
-
-                await _context.SaveChangesAsync();
             }
+
+            // One save for the sale, the stock and the debt together
+            await _context.SaveChangesAsync();
 
             return Ok(new SaleResponseDTO
             {
@@ -111,10 +128,9 @@ namespace CustomerDebtAPI.Controllers
                 IsCredit = sale.IsCredit,
                 DateSold = sale.DateSold
             });
-
-
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet]
         public async Task<IActionResult> GetAllSales()
         {
@@ -136,6 +152,7 @@ namespace CustomerDebtAPI.Controllers
             return Ok(sales);
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("{id}")]
         public async Task<IActionResult> GetSaleById(int id)
         {
@@ -159,7 +176,7 @@ namespace CustomerDebtAPI.Controllers
                 sale.DateSold,
                 Items = sale.SaleItems.Select(i => new
                 {
-                    Product = i.Product.Name,
+                    Product = (i.Product.Name + " " + i.Product.Size).Trim(),
                     i.Quantity,
                     i.UnitPrice,
                     i.SubTotal
@@ -167,6 +184,7 @@ namespace CustomerDebtAPI.Controllers
             });
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("today")]
         public async Task<IActionResult> GetTodaySales()
         {
@@ -190,6 +208,7 @@ namespace CustomerDebtAPI.Controllers
             return Ok(sales);
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("cash")]
         public async Task<IActionResult> GetCashSales()
         {
@@ -212,6 +231,7 @@ namespace CustomerDebtAPI.Controllers
             return Ok(sales);
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("credit")]
         public async Task<IActionResult> GetCreditSales()
         {
@@ -234,6 +254,7 @@ namespace CustomerDebtAPI.Controllers
             return Ok(sales);
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("customer/{customerId}")]
         public async Task<IActionResult> GetCustomerCreditSales(int customerId)
         {
@@ -249,7 +270,7 @@ namespace CustomerDebtAPI.Controllers
                     TotalAmount = s.TotalAmount,
                     Items = s.SaleItems.Select(i => new
                     {
-                        Product = i.Product.Name,
+                        Product = (i.Product.Name + " " + i.Product.Size).Trim(),
                         Quantity = i.Quantity,
                         UnitPrice = i.UnitPrice,
                         SubTotal = i.SubTotal

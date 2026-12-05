@@ -9,7 +9,7 @@ namespace CustomerDebtAPI.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
-
+    [Authorize]
     public class DebtController : ControllerBase
     {
         private readonly ApplicationDbContext _context;
@@ -17,6 +17,14 @@ namespace CustomerDebtAPI.Controllers
         public DebtController(ApplicationDbContext context)
         {
             _context = context;
+        }
+
+        // Real status, based on how much is still unpaid.
+        private static string GetRealStatus(Debt debt)
+        {
+            if (debt.RemainingBalance <= 0) return "Paid";
+            if (debt.RemainingBalance >= debt.Amount) return "Unpaid";
+            return "Partial Paid";
         }
 
         [Authorize(Roles = "Admin,Staff")]
@@ -72,22 +80,32 @@ namespace CustomerDebtAPI.Controllers
             return Ok(result);
         }
 
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Admin,Staff")]
         [HttpPost]
         public async Task<ActionResult<Debt>> CreateDebt(DebtDTO dto)
         {
             var customer = await _context.Customers.FindAsync(dto.CustomerId);
 
-            if (customer == null)
+            if (customer == null || customer.IsArchived)
             {
                 return BadRequest("Customer not found.");
+            }
+
+            if (dto.Amount <= 0)
+            {
+                return BadRequest("Amount must be greater than zero.");
+            }
+
+            if (!DateTime.TryParse(dto.DueDate, out var dueDate))
+            {
+                return BadRequest("Invalid due date.");
             }
 
             var debt = new Debt
             {
                 CustomerId = dto.CustomerId,
                 Amount = dto.Amount,
-                DueDate = DateTime.Parse(dto.DueDate),
+                DueDate = dueDate,
                 RemainingBalance = dto.Amount,
                 Status = "Unpaid"
             };
@@ -129,9 +147,29 @@ namespace CustomerDebtAPI.Controllers
                 return BadRequest("Customer not found.");
             }
 
+            if (dto.Amount <= 0)
+            {
+                return BadRequest("Amount must be greater than zero.");
+            }
+
+            if (!DateTime.TryParse(dto.DueDate, out var dueDate))
+            {
+                return BadRequest("Invalid due date.");
+            }
+
+            // Keep what the customer already paid
+            var alreadyPaid = debt.Amount - debt.RemainingBalance;
+
+            if (dto.Amount < alreadyPaid)
+            {
+                return BadRequest("Amount cannot be less than what the customer already paid.");
+            }
+
             debt.CustomerId = dto.CustomerId;
             debt.Amount = dto.Amount;
-            debt.DueDate = DateTime.Parse(dto.DueDate);
+            debt.RemainingBalance = dto.Amount - alreadyPaid;
+            debt.DueDate = dueDate;
+            debt.Status = GetRealStatus(debt);
 
             await _context.SaveChangesAsync();
 
@@ -176,6 +214,20 @@ namespace CustomerDebtAPI.Controllers
 
             var customer = await _context.Customers.FindAsync(debt.CustomerId);
 
+            // Fully paid and nothing else owed: move the customer to Archived.
+            // They come back when they are added again.
+            if (customer != null && !customer.IsArchived && debt.Status == "Paid")
+            {
+                var stillOwes = await _context.Debts.AnyAsync(d =>
+                    d.CustomerId == customer.Id && d.Status != "Paid" && d.RemainingBalance > 0);
+
+                if (!stillOwes)
+                {
+                    customer.IsArchived = true;
+                    await _context.SaveChangesAsync();
+                }
+            }
+
             var response = new DebtResponseDTO
             {
                 Id = debt.Id,
@@ -203,6 +255,17 @@ namespace CustomerDebtAPI.Controllers
                 return NotFound();
             }
 
+            // A debt that is not fully paid (unpaid, partial or overdue)
+            // can never be deleted. Deleting it would erase what the customer owes.
+            if (debt.Status != "Paid" && debt.RemainingBalance > 0)
+            {
+                return Conflict(new
+                {
+                    message = $"This debt still has an unpaid balance of \u20b1{debt.RemainingBalance:N2}. " +
+                              "It can only be deleted after it is fully paid."
+                });
+            }
+
             _context.Debts.Remove(debt);
             await _context.SaveChangesAsync();
 
@@ -213,10 +276,20 @@ namespace CustomerDebtAPI.Controllers
         [HttpGet("search")]
         public async Task<ActionResult<IEnumerable<DebtResponseDTO>>> SearchDebt(string status)
         {
-            var debts = await _context.Debts
+            if (string.IsNullOrWhiteSpace(status))
+            {
+                return BadRequest("Status is required.");
+            }
+
+            var allDebts = await _context.Debts
                 .Include(d => d.Customer)
-                .Where(d => d.Status.ToLower() == status.ToLower())
                 .ToListAsync();
+
+            // "Overdue" is not saved as a status, so it is found by due date
+            var debts = status.Trim().ToLower() == "overdue"
+                ? allDebts.Where(d => d.Status != "Paid" && d.RemainingBalance > 0 &&
+                                      d.DueDate.Date < DateTime.Today).ToList()
+                : allDebts.Where(d => d.Status.ToLower() == status.Trim().ToLower()).ToList();
 
             var result = debts.Select(debt => new DebtResponseDTO
             {

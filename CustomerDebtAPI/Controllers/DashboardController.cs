@@ -18,12 +18,13 @@ namespace CustomerDebtAPI.Controllers
             _context = context;
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet]
         public async Task<ActionResult<DashboardDTO>> GetDashboard()
         {
             var dashboard = new DashboardDTO
             {
-                TotalCustomers = await _context.Customers.CountAsync(),
+                TotalCustomers = await _context.Customers.CountAsync(c => !c.IsArchived),
 
                 TotalProducts = await _context.Products.CountAsync(),
 
@@ -36,21 +37,33 @@ namespace CustomerDebtAPI.Controllers
                 PaidDebts = await _context.Debts
          .CountAsync(d => d.Status == "Paid"),
 
+                // Only count debts that are NOT overdue yet,
+                // so one debt is never counted in two statuses.
                 UnpaidDebts = await _context.Debts
-         .CountAsync(d => d.Status == "Unpaid"),
+         .CountAsync(d => d.Status == "Unpaid" &&
+                          d.DueDate >= DateTime.Today),
 
                 PartialPaidDebts = await _context.Debts
-         .CountAsync(d => d.Status == "Partial Paid"),
+         .CountAsync(d => d.Status == "Partial Paid" &&
+                          d.DueDate >= DateTime.Today),
 
                 OverdueDebts = await _context.Debts
          .CountAsync(d =>
              d.DueDate < DateTime.Today &&
-             d.Status != "Paid")
+             d.Status != "Paid"),
+
+                // Number of customers who still owe money
+                CustomersWithDebt = await _context.Debts
+         .Where(d => d.Status != "Paid" && d.RemainingBalance > 0)
+         .Select(d => d.CustomerId)
+         .Distinct()
+         .CountAsync()
             };
 
             return Ok(dashboard);
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("latest-debts")]
         public async Task<IActionResult> GetLatestDebts()
         {
@@ -72,6 +85,7 @@ namespace CustomerDebtAPI.Controllers
             return Ok(latestDebts);
         }
 
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("due-alerts")]
         public async Task<IActionResult> GetDueAlerts()
         {
@@ -100,6 +114,31 @@ namespace CustomerDebtAPI.Controllers
             return Ok(alerts);
         }
 
+        // Products that are running out. At or below this number = "low stock".
+        private const int LowStockLevel = 10;
+
+        [Authorize(Roles = "Admin,Staff")]
+        [HttpGet("low-stock")]
+        public async Task<IActionResult> GetLowStock()
+        {
+            var items = await _context.Products
+                .Where(p => p.IsActive && p.Stock <= LowStockLevel)
+                .OrderBy(p => p.Stock)
+                .ThenBy(p => p.Name)
+                .Select(p => new
+                {
+                    p.Id,
+                    Name = (p.Name + " " + p.Size).Trim(),
+                    p.Stock,
+                    p.Unit,
+                    Level = p.Stock <= 0 ? "Out of stock" : "Low stock"
+                })
+                .ToListAsync();
+
+            return Ok(items);
+        }
+
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("sales-summary")]
         public async Task<IActionResult> GetSalesSummary()
         {
@@ -132,6 +171,7 @@ namespace CustomerDebtAPI.Controllers
             });
 
         }
+        [Authorize(Roles = "Admin,Staff")]
         [HttpGet("recent-sales")]
         public async Task<IActionResult> GetRecentSales()
         {

@@ -1,12 +1,17 @@
 ﻿using CustomerDebtAPI.Data;
 using CustomerDebtAPI.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using BCrypt.Net;
+using System.Net.Mail;
+using System.Security.Claims;
 
 namespace CustomerDebtAPI.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class UserController : ControllerBase
     {
         private readonly ApplicationDbContext _context;
@@ -16,8 +21,52 @@ namespace CustomerDebtAPI.Controllers
             _context = context;
         }
 
+        private const string AdminRole = "Admin";
+        private const string StaffRole = "Staff";
+
+        // Only "Admin" and "Staff" are real roles. Returns null for anything else.
+        private static string? NormalizeRole(string? role)
+        {
+            if (string.IsNullOrWhiteSpace(role)) return StaffRole;
+
+            var r = role.Trim();
+
+            if (r.Equals(AdminRole, StringComparison.OrdinalIgnoreCase)) return AdminRole;
+            if (r.Equals(StaffRole, StringComparison.OrdinalIgnoreCase)) return StaffRole;
+
+            return null;
+        }
+
+        private static bool IsAdmin(User user) =>
+            user.Role.Equals(AdminRole, StringComparison.OrdinalIgnoreCase);
+
+        // Id of the account that is logged in right now (from the login token)
+        private int? GetCurrentUserId()
+        {
+            var value = User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                        ?? User.FindFirst("nameid")?.Value
+                        ?? User.FindFirst("sub")?.Value;
+
+            return int.TryParse(value, out var id) ? id : null;
+        }
+
+        // Checks that the text looks like a real email address
+        private static bool IsValidEmail(string email)
+        {
+            try
+            {
+                var address = new MailAddress(email);
+                return address.Address == email && email.Contains('.');
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         // GET: api/User
         [HttpGet]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetAllUsers()
         {
             var users = await _context.Users
@@ -25,7 +74,8 @@ namespace CustomerDebtAPI.Controllers
                 {
                     u.Id,
                     u.Username,
-                    u.Role
+                    u.Role,
+                    u.Email
                 })
                 .ToListAsync();
 
@@ -34,6 +84,7 @@ namespace CustomerDebtAPI.Controllers
 
         // GET: api/User/5
         [HttpGet("{id}")]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetUserById(int id)
         {
             var user = await _context.Users.FindAsync(id);
@@ -41,11 +92,12 @@ namespace CustomerDebtAPI.Controllers
             if (user == null)
                 return NotFound("User not found.");
 
-            return Ok(new { user.Id, user.Username, user.Role });
+            return Ok(new { user.Id, user.Username, user.Role, user.Email });
         }
 
         // POST: api/User
         [HttpPost]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> CreateUser(User newUser)
         {
             if (string.IsNullOrWhiteSpace(newUser.Username) ||
@@ -53,6 +105,32 @@ namespace CustomerDebtAPI.Controllers
             {
                 return BadRequest("Username and password are required.");
             }
+
+            // There is only one Admin (the store owner). New accounts are Staff.
+            var newRole = NormalizeRole(newUser.Role);
+
+            if (newRole == null)
+                return BadRequest("Role must be Admin or Staff.");
+
+            if (newRole == AdminRole)
+                return BadRequest("There is only one Admin account (the store owner). New accounts must be Staff.");
+
+            // ===== Password Strength Validation =====
+            if (newUser.Password.Length < 8)
+                return BadRequest("Password must be at least 8 characters long.");
+
+            if (!newUser.Password.Any(char.IsUpper))
+                return BadRequest("Password must contain at least one uppercase letter.");
+
+            if (!newUser.Password.Any(char.IsLower))
+                return BadRequest("Password must contain at least one lowercase letter.");
+
+            if (!newUser.Password.Any(char.IsDigit))
+                return BadRequest("Password must contain at least one number.");
+
+            if (!newUser.Password.Any(ch => !char.IsLetterOrDigit(ch)))
+                return BadRequest("Password must contain at least one special character (!@#$%^&*).");
+            // ========================================
 
             var exists = await _context.Users
                 .AnyAsync(u => u.Username.ToLower() == newUser.Username.Trim().ToLower());
@@ -62,16 +140,33 @@ namespace CustomerDebtAPI.Controllers
                 return BadRequest("Username already exists.");
             }
 
+            var email = newUser.Email?.Trim();
+
+            if (!string.IsNullOrEmpty(email))
+            {
+                if (!IsValidEmail(email))
+                    return BadRequest("Please enter a valid email address.");
+
+                var emailTaken = await _context.Users
+                    .AnyAsync(u => u.Email != null && u.Email.ToLower() == email.ToLower());
+
+                if (emailTaken)
+                    return BadRequest("This email is already used by another account.");
+            }
+
             var user = new User
             {
                 Username = newUser.Username.Trim(),
-                Password = newUser.Password.Trim(),
-                Role = string.IsNullOrWhiteSpace(newUser.Role) ? "Staff" : newUser.Role.Trim()
+                Email = string.IsNullOrEmpty(email) ? null : email,
+                Password = BCrypt.Net.BCrypt.HashPassword(newUser.Password.Trim()),
+                Role = newRole,
+                // The Staff must choose their own password at the first login
+                MustChangePassword = true
             };
 
             _context.Users.Add(user);
             await _context.SaveChangesAsync();
-             
+
             return Ok(new
             {
                 message = "User created successfully.",
@@ -83,6 +178,7 @@ namespace CustomerDebtAPI.Controllers
 
         // PUT: api/User/5
         [HttpPut("{id}")]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> UpdateUser(int id, User updatedUser)
         {
             var user = await _context.Users.FindAsync(id);
@@ -90,12 +186,78 @@ namespace CustomerDebtAPI.Controllers
             if (user == null)
                 return NotFound("User not found.");
 
-            user.Username = updatedUser.Username;
-            user.Role = updatedUser.Role;
+            // ===== Role rules: there is only one Admin (the store owner) =====
+            var newRole = updatedUser.Role == null ? user.Role : NormalizeRole(updatedUser.Role);
 
-            if (!string.IsNullOrEmpty(updatedUser.Password))
+            if (newRole == null)
+                return BadRequest("Role must be Admin or Staff.");
+
+            var adminCount = await _context.Users.CountAsync(u => u.Role == AdminRole);
+            var isAdminNow = IsAdmin(user);
+
+            if (newRole == AdminRole && !isAdminNow && adminCount >= 1)
+                return BadRequest("There is only one Admin account (the store owner). Other accounts must stay Staff.");
+
+            if (newRole != AdminRole && isAdminNow && adminCount <= 1)
+                return BadRequest("The Admin account cannot be changed to Staff. There must always be one Admin.");
+            // ==================================================================
+
+            user.Username = updatedUser.Username?.Trim() ?? user.Username;
+            user.Role = newRole;
+
+            // Email: null = keep as is, empty = remove, text = change
+            if (updatedUser.Email != null)
             {
-                user.Password = updatedUser.Password;
+                var email = updatedUser.Email.Trim();
+
+                if (email.Length == 0)
+                {
+                    user.Email = null;
+                }
+                else
+                {
+                    if (!IsValidEmail(email))
+                        return BadRequest("Please enter a valid email address.");
+
+                    var emailTaken = await _context.Users.AnyAsync(u =>
+                        u.Id != id && u.Email != null && u.Email.ToLower() == email.ToLower());
+
+                    if (emailTaken)
+                        return BadRequest("This email is already used by another account.");
+
+                    user.Email = email;
+                }
+            }
+
+            // The Admin must have an email, or nobody can reset the password
+            if (newRole == AdminRole && string.IsNullOrWhiteSpace(user.Email))
+                return BadRequest("The Admin account needs an email so its password can be reset.");
+
+            // Only update password if a new one is provided
+            if (!string.IsNullOrWhiteSpace(updatedUser.Password))
+            {
+                // ===== Password Strength Validation =====
+                if (updatedUser.Password.Length < 8)
+                    return BadRequest("Password must be at least 8 characters long.");
+
+                if (!updatedUser.Password.Any(char.IsUpper))
+                    return BadRequest("Password must contain at least one uppercase letter.");
+
+                if (!updatedUser.Password.Any(char.IsLower))
+                    return BadRequest("Password must contain at least one lowercase letter.");
+
+                if (!updatedUser.Password.Any(char.IsDigit))
+                    return BadRequest("Password must contain at least one number.");
+
+                if (!updatedUser.Password.Any(ch => !char.IsLetterOrDigit(ch)))
+                    return BadRequest("Password must contain at least one special character (!@#$%^&*).");
+                // ========================================
+
+                user.Password = BCrypt.Net.BCrypt.HashPassword(updatedUser.Password.Trim());
+
+                // A password set by the Admin for a Staff is temporary.
+                // The Admin's own password is never forced to change.
+                user.MustChangePassword = !IsAdmin(user);
             }
 
             await _context.SaveChangesAsync();
@@ -105,12 +267,26 @@ namespace CustomerDebtAPI.Controllers
 
         // DELETE: api/User/5
         [HttpDelete("{id}")]
-        public async Task<IActionResult> DeleteUser(int id)
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> Delete(int id)
         {
             var user = await _context.Users.FindAsync(id);
 
             if (user == null)
                 return NotFound("User not found.");
+
+            // The last Admin can never be deleted
+            if (IsAdmin(user))
+            {
+                var adminCount = await _context.Users.CountAsync(u => u.Role == AdminRole);
+
+                if (adminCount <= 1)
+                    return BadRequest("The Admin account cannot be deleted. There must always be one Admin.");
+            }
+
+            // Nobody can delete the account they are logged in with
+            if (GetCurrentUserId() == user.Id)
+                return BadRequest("You cannot delete the account you are logged in with.");
 
             _context.Users.Remove(user);
             await _context.SaveChangesAsync();
