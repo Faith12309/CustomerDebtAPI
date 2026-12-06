@@ -18,7 +18,7 @@ namespace CustomerDebtAPI.Controllers
             _context = context;
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Admin")]
         [HttpGet]
         public async Task<ActionResult<DashboardDTO>> GetDashboard()
         {
@@ -63,7 +63,7 @@ namespace CustomerDebtAPI.Controllers
             return Ok(dashboard);
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Admin")]
         [HttpGet("latest-debts")]
         public async Task<IActionResult> GetLatestDebts()
         {
@@ -138,7 +138,7 @@ namespace CustomerDebtAPI.Controllers
             return Ok(items);
         }
 
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Admin")]
         [HttpGet("sales-summary")]
         public async Task<IActionResult> GetSalesSummary()
         {
@@ -171,7 +171,7 @@ namespace CustomerDebtAPI.Controllers
             });
 
         }
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Admin")]
         [HttpGet("recent-sales")]
         public async Task<IActionResult> GetRecentSales()
         {
