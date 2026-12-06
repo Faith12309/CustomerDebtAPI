@@ -176,7 +176,7 @@ namespace CustomerDebtAPI.Controllers
             if (string.IsNullOrWhiteSpace(dto.IdImage))
                 return BadRequest(new { message = "Valid ID image is required." });
 
-            var customer = await _context.Customers.FindAsync(id);
+            var customer = await _context.Customers.FirstOrDefaultAsync(row => row.Id == id);
 
             if (customer == null)
                 return NotFound();
@@ -229,7 +229,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteCustomer(int id)
         {
-            var customer = await _context.Customers.FindAsync(id);
+            var customer = await _context.Customers.FirstOrDefaultAsync(row => row.Id == id);
 
             if (customer == null)
                 return NotFound();
@@ -356,7 +356,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpPost("{id}/restore")]
         public async Task<IActionResult> RestoreCustomer(int id)
         {
-            var customer = await _context.Customers.FindAsync(id);
+            var customer = await _context.Customers.FirstOrDefaultAsync(row => row.Id == id);
 
             if (customer == null)
                 return NotFound(new { message = "Customer not found." });
@@ -381,7 +381,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpGet("{id}")]
         public async Task<ActionResult<Customer>> GetCustomer(int id)
         {
-            var customer = await _context.Customers.FindAsync(id);
+            var customer = await _context.Customers.FirstOrDefaultAsync(row => row.Id == id);
 
             if (customer == null)
                 return NotFound();
@@ -393,7 +393,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpGet("{id}/debts")]
         public async Task<ActionResult<IEnumerable<Debt>>> GetCustomerDebts(int id)
         {
-            var customer = await _context.Customers.FindAsync(id);
+            var customer = await _context.Customers.FirstOrDefaultAsync(row => row.Id == id);
 
             if (customer == null)
                 return NotFound("Customer not found.");

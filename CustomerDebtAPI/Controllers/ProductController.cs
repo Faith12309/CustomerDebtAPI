@@ -49,7 +49,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetProduct(int id)
         {
-            var product = await _context.Products.FindAsync(id);
+            var product = await _context.Products.FirstOrDefaultAsync(row => row.Id == id);
 
             if (product == null)
                 return NotFound("Product not found.");
@@ -181,7 +181,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateProduct(int id, ProductDTO dto)
         {
-            var product = await _context.Products.FindAsync(id);
+            var product = await _context.Products.FirstOrDefaultAsync(row => row.Id == id);
 
             if (product == null)
                 return NotFound("Product not found.");
@@ -207,7 +207,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpPost("{id}/restock")]
         public async Task<IActionResult> RestockProduct(int id, RestockDTO dto)
         {
-            var product = await _context.Products.FindAsync(id);
+            var product = await _context.Products.FirstOrDefaultAsync(row => row.Id == id);
 
             if (product == null)
                 return NotFound("Product not found.");
@@ -226,7 +226,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteProduct(int id)
         {
-            var product = await _context.Products.FindAsync(id);
+            var product = await _context.Products.FirstOrDefaultAsync(row => row.Id == id);
 
             if (product == null)
                 return NotFound("Product not found.");

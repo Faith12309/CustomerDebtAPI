@@ -83,7 +83,7 @@ namespace CustomerDebtAPI.Controllers
 
             var lower = input.ToLower();
 
-            var user = await _context.Users.FirstOrDefaultAsync(u =>
+            var user = await _context.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u =>
                 u.Username.ToLower() == lower ||
                 (u.Email != null && u.Email.ToLower() == lower));
 
@@ -140,7 +140,7 @@ namespace CustomerDebtAPI.Controllers
 
             var hash = HashToken(token.Trim());
 
-            var valid = await _context.Users.AnyAsync(u =>
+            var valid = await _context.Users.IgnoreQueryFilters().AnyAsync(u =>
                 u.PasswordResetTokenHash == hash &&
                 u.PasswordResetExpiry > DateTime.UtcNow);
 
@@ -173,7 +173,7 @@ namespace CustomerDebtAPI.Controllers
 
             var hash = HashToken(dto.Token.Trim());
 
-            var user = await _context.Users.FirstOrDefaultAsync(u =>
+            var user = await _context.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u =>
                 u.PasswordResetTokenHash == hash &&
                 u.PasswordResetExpiry > DateTime.UtcNow);
 
@@ -206,6 +206,7 @@ namespace CustomerDebtAPI.Controllers
 
             // Query directly from database
             var user = await _context.Users
+                .IgnoreQueryFilters()
                 .FirstOrDefaultAsync(u => u.Username.ToLower() == inputUsername.ToLower());
 
             if (user == null)
@@ -221,13 +222,34 @@ namespace CustomerDebtAPI.Controllers
                 return Unauthorized("Invalid username or password.");
             }
 
+            // A store that the app owner switched off cannot log in
+            var storeName = await GetActiveStoreNameAsync(user);
+
+            if (user.StoreId != null && storeName == null)
+            {
+                return Unauthorized("This store account is switched off. Please contact the app owner.");
+            }
+
             return Ok(new
             {
                 token = BuildToken(user),
                 username = user.Username,
                 role = user.Role,
+                storeName,
                 mustChangePassword = user.MustChangePassword
             });
+        }
+
+        // Name of the user's store when it is active. Null for the Superadmin (no store)
+        // and for a store that is switched off.
+        private async Task<string?> GetActiveStoreNameAsync(User user)
+        {
+            if (user.StoreId == null) return null;
+
+            return await _context.Stores
+                .Where(st => st.Id == user.StoreId && st.IsActive)
+                .Select(st => st.Name)
+                .FirstOrDefaultAsync();
         }
 
         // Builds the login token. While the password must be changed,
@@ -240,6 +262,10 @@ namespace CustomerDebtAPI.Controllers
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new Claim(ClaimTypes.Role, user.Role ?? "Staff")
             };
+
+            // The store decides which data this user can see
+            if (user.StoreId != null)
+                claims.Add(new Claim("store_id", user.StoreId.Value.ToString()));
 
             if (user.MustChangePassword)
                 claims.Add(new Claim("must_change_password", "true"));
@@ -275,7 +301,7 @@ namespace CustomerDebtAPI.Controllers
             if (!int.TryParse(idText, out var userId))
                 return Unauthorized();
 
-            var user = await _context.Users.FindAsync(userId);
+            var user = await _context.Users.IgnoreQueryFilters().FirstOrDefaultAsync(row => row.Id == userId);
 
             if (user == null)
                 return Unauthorized();
@@ -307,6 +333,7 @@ namespace CustomerDebtAPI.Controllers
                 token = BuildToken(user),
                 username = user.Username,
                 role = user.Role,
+                storeName = await GetActiveStoreNameAsync(user),
                 mustChangePassword = false
             });
         }

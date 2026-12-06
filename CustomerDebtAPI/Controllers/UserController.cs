@@ -87,7 +87,7 @@ namespace CustomerDebtAPI.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetUserById(int id)
         {
-            var user = await _context.Users.FindAsync(id);
+            var user = await _context.Users.FirstOrDefaultAsync(row => row.Id == id);
 
             if (user == null)
                 return NotFound("User not found.");
@@ -132,7 +132,9 @@ namespace CustomerDebtAPI.Controllers
                 return BadRequest("Password must contain at least one special character (!@#$%^&*).");
             // ========================================
 
+            // Usernames are unique across all stores, because the login has no store field
             var exists = await _context.Users
+                .IgnoreQueryFilters()
                 .AnyAsync(u => u.Username.ToLower() == newUser.Username.Trim().ToLower());
 
             if (exists)
@@ -148,6 +150,7 @@ namespace CustomerDebtAPI.Controllers
                     return BadRequest("Please enter a valid email address.");
 
                 var emailTaken = await _context.Users
+                    .IgnoreQueryFilters()
                     .AnyAsync(u => u.Email != null && u.Email.ToLower() == email.ToLower());
 
                 if (emailTaken)
@@ -160,6 +163,8 @@ namespace CustomerDebtAPI.Controllers
                 Email = string.IsNullOrEmpty(email) ? null : email,
                 Password = BCrypt.Net.BCrypt.HashPassword(newUser.Password.Trim()),
                 Role = newRole,
+                // The new user works for the same store as the Admin who created the account
+                StoreId = int.TryParse(User.FindFirstValue("store_id"), out var storeId) ? storeId : null,
                 // The Staff must choose their own password at the first login
                 MustChangePassword = true
             };
@@ -181,7 +186,7 @@ namespace CustomerDebtAPI.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> UpdateUser(int id, User updatedUser)
         {
-            var user = await _context.Users.FindAsync(id);
+            var user = await _context.Users.FirstOrDefaultAsync(row => row.Id == id);
 
             if (user == null)
                 return NotFound("User not found.");
@@ -202,6 +207,20 @@ namespace CustomerDebtAPI.Controllers
                 return BadRequest("The Admin account cannot be changed to Staff. There must always be one Admin.");
             // ==================================================================
 
+            // A new username must be unused in every store, because the login has no store field
+            var wantedUsername = updatedUser.Username?.Trim();
+
+            if (!string.IsNullOrEmpty(wantedUsername) &&
+                !wantedUsername.Equals(user.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                var usernameTaken = await _context.Users
+                    .IgnoreQueryFilters()
+                    .AnyAsync(u => u.Id != id && u.Username.ToLower() == wantedUsername.ToLower());
+
+                if (usernameTaken)
+                    return BadRequest("Username already exists.");
+            }
+
             user.Username = updatedUser.Username?.Trim() ?? user.Username;
             user.Role = newRole;
 
@@ -219,7 +238,7 @@ namespace CustomerDebtAPI.Controllers
                     if (!IsValidEmail(email))
                         return BadRequest("Please enter a valid email address.");
 
-                    var emailTaken = await _context.Users.AnyAsync(u =>
+                    var emailTaken = await _context.Users.IgnoreQueryFilters().AnyAsync(u =>
                         u.Id != id && u.Email != null && u.Email.ToLower() == email.ToLower());
 
                     if (emailTaken)
@@ -270,7 +289,7 @@ namespace CustomerDebtAPI.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Delete(int id)
         {
-            var user = await _context.Users.FindAsync(id);
+            var user = await _context.Users.FirstOrDefaultAsync(row => row.Id == id);
 
             if (user == null)
                 return NotFound("User not found.");
