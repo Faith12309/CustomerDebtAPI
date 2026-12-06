@@ -1,8 +1,11 @@
 ﻿using CustomerDebtAPI.Models;
 
-public class Product
+public class Product : IStoreOwned
 {
     public int Id { get; set; }
+
+    // The store this row belongs to (filled in automatically)
+    public int StoreId { get; set; }
 
     public string Name { get; set; } = "";
 

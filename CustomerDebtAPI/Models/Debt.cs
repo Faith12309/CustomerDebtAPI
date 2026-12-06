@@ -3,10 +3,13 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace CustomerDebtAPI.Models
 {
-    public class Debt
+    public class Debt : IStoreOwned
     {
         [Key]
         public int Id { get; set; }
+
+        // The store this row belongs to (filled in automatically)
+        public int StoreId { get; set; }
 
         public int CustomerId { get; set; }
 

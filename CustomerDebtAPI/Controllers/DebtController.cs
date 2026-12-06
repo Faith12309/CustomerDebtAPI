@@ -84,7 +84,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpPost]
         public async Task<ActionResult<Debt>> CreateDebt(DebtDTO dto)
         {
-            var customer = await _context.Customers.FindAsync(dto.CustomerId);
+            var customer = await _context.Customers.FirstOrDefaultAsync(row => row.Id == dto.CustomerId);
 
             if (customer == null || customer.IsArchived)
             {
@@ -133,14 +133,14 @@ namespace CustomerDebtAPI.Controllers
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateDebt(int id, DebtDTO dto)
         {
-            var debt = await _context.Debts.FindAsync(id);
+            var debt = await _context.Debts.FirstOrDefaultAsync(row => row.Id == id);
 
             if (debt == null)
             {
                 return NotFound();
             }
 
-            var customer = await _context.Customers.FindAsync(dto.CustomerId);
+            var customer = await _context.Customers.FirstOrDefaultAsync(row => row.Id == dto.CustomerId);
 
             if (customer == null)
             {
@@ -180,7 +180,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpPost("{id}/payment")]
         public async Task<IActionResult> PayDebt(int id, PaymentDTO dto)
         {
-            var debt = await _context.Debts.FindAsync(id);
+            var debt = await _context.Debts.FirstOrDefaultAsync(row => row.Id == id);
 
             if (debt == null)
             {
@@ -212,7 +212,7 @@ namespace CustomerDebtAPI.Controllers
 
             await _context.SaveChangesAsync();
 
-            var customer = await _context.Customers.FindAsync(debt.CustomerId);
+            var customer = await _context.Customers.FirstOrDefaultAsync(row => row.Id == debt.CustomerId);
 
             // Fully paid and nothing else owed: move the customer to Archived.
             // They come back when they are added again.
@@ -248,7 +248,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteDebt(int id)
         {
-            var debt = await _context.Debts.FindAsync(id);
+            var debt = await _context.Debts.FirstOrDefaultAsync(row => row.Id == id);
 
             if (debt == null)
             {

@@ -12,6 +12,9 @@ namespace CustomerDebtAPI.Models
 
         public string Role { get; set; } = "Admin";
 
+        // The store this user works for. Empty only for the Superadmin (the app owner).
+        public int? StoreId { get; set; }
+
         // Where the "Forgot password" link is sent
         public string? Email { get; set; }
 

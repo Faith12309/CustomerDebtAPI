@@ -50,6 +50,11 @@ builder.Services.AddCors(options =>
     });
 });
 
+// ====================== Current store ======================
+// Tells the database which store the logged-in user belongs to
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentStore, CurrentStore>();
+
 // ====================== Database ======================
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(
@@ -132,6 +137,38 @@ app.UseCors("AllowReact");
 
 app.UseAuthentication();
 
+// Every login token must belong to a store that is switched on.
+// (The Superadmin has no store.) Old tokens without a store, or tokens of a store
+// that was switched off, are rejected, so the user is sent back to the login page.
+app.Use(async (context, next) =>
+{
+    if (context.User.Identity?.IsAuthenticated == true &&
+        !context.User.IsInRole("Superadmin"))
+    {
+        var storeClaim = context.User.FindFirst("store_id")?.Value;
+        var storeOk = false;
+
+        if (int.TryParse(storeClaim, out var storeId))
+        {
+            var db = context.RequestServices.GetRequiredService<ApplicationDbContext>();
+            storeOk = await db.Stores.AnyAsync(st => st.Id == storeId && st.IsActive);
+        }
+
+        if (!storeOk)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                code = "STORE_NOT_AVAILABLE",
+                message = "Please log in again."
+            });
+            return;
+        }
+    }
+
+    await next();
+});
+
 // A user who still has a temporary password can only change the password.
 // Everything else is blocked until they do.
 app.Use(async (context, next) =>
@@ -157,5 +194,53 @@ app.Use(async (context, next) =>
 app.UseAuthorization();
 
 app.MapControllers();
+
+// ====================== Superadmin (created once) ======================
+// If there is no Superadmin yet and "Superadmin:Username" and "Superadmin:Password" are set
+// (in appsettings.Production.json or user secrets, never in git), the account is created
+// when the app starts. The password is temporary: it must be changed at the first login.
+app.Lifetime.ApplicationStarted.Register(() =>
+{
+    try
+    {
+        var username = app.Configuration["Superadmin:Username"]?.Trim();
+        var password = app.Configuration["Superadmin:Password"];
+        var email = app.Configuration["Superadmin:Email"]?.Trim();
+
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            return;
+
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+        var exists = db.Users.IgnoreQueryFilters().Any(u => u.Role == "Superadmin");
+
+        if (exists)
+            return;
+
+        if (db.Users.IgnoreQueryFilters().Any(u => u.Username.ToLower() == username.ToLower()))
+        {
+            app.Logger.LogWarning("Superadmin was not created: the username {Username} is already used.", username);
+            return;
+        }
+
+        db.Users.Add(new CustomerDebtAPI.Models.User
+        {
+            Username = username,
+            Email = string.IsNullOrWhiteSpace(email) ? null : email,
+            Password = BCrypt.Net.BCrypt.HashPassword(password.Trim()),
+            Role = "Superadmin",
+            StoreId = null,
+            MustChangePassword = true
+        });
+
+        db.SaveChanges();
+        app.Logger.LogInformation("Superadmin account {Username} was created.", username);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "The Superadmin account could not be created.");
+    }
+});
 
 app.Run();

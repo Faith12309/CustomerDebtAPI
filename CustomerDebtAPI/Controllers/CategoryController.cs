@@ -69,7 +69,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpPut("{id}")]
         public async Task<IActionResult> RenameCategory(int id, CategoryDTO dto)
         {
-            var category = await _context.Categories.FindAsync(id);
+            var category = await _context.Categories.FirstOrDefaultAsync(row => row.Id == id);
 
             if (category == null)
                 return NotFound("Category not found.");
@@ -106,7 +106,7 @@ namespace CustomerDebtAPI.Controllers
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteCategory(int id)
         {
-            var category = await _context.Categories.FindAsync(id);
+            var category = await _context.Categories.FirstOrDefaultAsync(row => row.Id == id);
 
             if (category == null)
                 return NotFound("Category not found.");

@@ -49,7 +49,7 @@ namespace CustomerDebtAPI.Controllers
 
             foreach (var item in dto.Items)
             {
-                var product = await _context.Products.FindAsync(item.ProductId);
+                var product = await _context.Products.FirstOrDefaultAsync(row => row.Id == item.ProductId);
 
                 if (product == null)
                     return BadRequest($"Product ID {item.ProductId} not found.");

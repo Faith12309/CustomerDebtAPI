@@ -1,8 +1,11 @@
 ﻿namespace CustomerDebtAPI.Models
 {
-    public class SaleItem
+    public class SaleItem : IStoreOwned
     {
         public int Id { get; set; }
+
+        // The store this row belongs to (filled in automatically)
+        public int StoreId { get; set; }
 
         public int SaleId { get; set; }
 
