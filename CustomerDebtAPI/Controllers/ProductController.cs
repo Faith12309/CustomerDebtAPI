@@ -62,7 +62,7 @@ namespace CustomerDebtAPI.Controllers
             string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
         // Makes sure the same category/unit is never saved two ways ("snacks" and "Snacks").
-        // If the word is already used by another product, that spelling is reused.
+        // The category must be a saved one; the unit reuses the spelling of another product.
         private async Task<IActionResult?> NormalizeProductAsync(ProductDTO dto, int? ignoreId = null)
         {
             dto.Name = CleanText(dto.Name);
@@ -81,10 +81,14 @@ namespace CustomerDebtAPI.Controllers
             var lowerCategory = category.ToLower();
             var lowerUnit = unit.ToLower();
 
-            var knownCategory = await _context.Products
-                .Where(p => p.Category.ToLower() == lowerCategory)
-                .Select(p => p.Category)
+            // The category must be one the Admin saved in Categories (any letter case is fine)
+            var knownCategory = await _context.Categories
+                .Where(c => c.Name.ToLower() == lowerCategory)
+                .Select(c => c.Name)
                 .FirstOrDefaultAsync();
+
+            if (knownCategory == null)
+                return BadRequest("Please choose a category from the list. The Admin can add new categories in Categories.");
 
             var knownUnit = await _context.Products
                 .Where(p => p.Unit.ToLower() == lowerUnit)
@@ -138,8 +142,7 @@ namespace CustomerDebtAPI.Controllers
                     return Conflict($"{dto.Name} {size} already exists.");
             }
 
-            dto.Category = knownCategory ??
-                System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(lowerCategory);
+            dto.Category = knownCategory;
             dto.Unit = knownUnit ?? lowerUnit;
 
             return null;
